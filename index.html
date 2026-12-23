@@ -176,6 +176,7 @@ textarea{font-size:12px;height:110px;font-family:ui-monospace,Menlo,monospace}
   <div class="note" id="h-ios" hidden><span>现在是在浏览器里打开的。这里的记录和主屏幕「闪卡」图标里的是分开的两份，请固定用一边。</span></div>
   <div class="note" id="h-and" hidden><span>建议：浏览器菜单 → 「添加到主屏幕」，以后从图标打开。</span><button id="h-and-x">×</button></div>
   <button class="big pri" id="h-flash"><div class="t">快闪复习</div><div class="s" id="h-flash-s"></div></button>
+  <button class="big" id="h-listen"><div class="t">听音快闪</div><div class="s" id="h-listen-s">只放读音，听出意思再点</div></button>
   <button class="big" id="h-learn"><div class="t">学新词</div><div class="s" id="h-learn-s"></div></button>
   <div class="foot">
     <div class="due" id="h-unsent"></div>
@@ -185,7 +186,7 @@ textarea{font-size:12px;height:110px;font-family:ui-monospace,Menlo,monospace}
 </section>
 
 <section id="s-flash" class="scr">
-  <div class="top"><span id="f-pos"></span><button class="x" id="f-exit">退出</button></div>
+  <div class="top"><span id="f-pos"></span><span><button class="x" id="f-say" hidden>再听</button><button class="x" id="f-exit">退出</button></span></div>
   <div class="card" id="f-card">
     <div class="word" id="f-word"></div>
     <div class="back" id="f-back"><div class="rd" id="f-rd"></div><div class="ps" id="f-ps"></div><div class="m1" id="f-m1"></div><div class="hint" id="f-hint"></div></div>
@@ -247,6 +248,8 @@ const CONFIG = {
   pauseAfter: 3,            // 连续几张翻面超时就暂停本轮
   roundSize: 50,            // 一轮几张，从当天词组里按「遍」往下取
   flipMs: 3000,             // 出词后几毫秒自动翻面
+  flipMsAudio: 4000,        // 听音快闪：放读音后几毫秒自动翻面（读音本身占约 1 秒）
+  ttsRate: 0.9,             // 听音快闪的朗读语速（1 = 正常）
   autoMissMs: 2000,         // 翻面后几毫秒不点，自动记「不认识」（事件加 timeout: true）
   autoMissQuiz: true,       // 学新词的小测（同一张卡面）也自动记不认识
   boxMax: 5,                // 熟度格 0〜5
@@ -274,7 +277,7 @@ const CONFIG = {
   setSizeHard: 400,         // 全都剔不动时才允许超过 setSizeMax，最多到这个数
   newInsertWithin: 50,      // 学完一组新词，插进这一遍接下来多少张以内
   leechAt: 3,               // 跨天「当天第一次见面就不认识」累计几天算顽固词（翻面多一行提示）
-  stopNewAfter: '2026-12-03' // adjust.json 没写时：这天之后不给新词、词组改考前排法
+  stopNewAfter: ''          // adjust.json 没写时：空＝不停新词；写了日期就是这天之后不给新词、词组改考前排法（12-15 改 EJU 后默认不停）
 };
 
 function mulberry32(a) {
@@ -572,6 +575,7 @@ class Engine {
     if (o) {
       if (o.cards > 0) {
         const rec = { rid: ++this.S.rid, round: o.round, mode: o.mode, start: o.start, end: end, cards: o.cards };
+        if (o.aud) rec.aud = true; // 听音快闪的一轮
         w.rounds = [rec];
         if (o.mode === 'flash') this._day(o.start).fr++;
       } else if (o.mode === 'flash' && o.round === this.S.round) {
@@ -587,6 +591,7 @@ class Engine {
     ev.ansMs = Math.round(tm.ansMs || 0);
     ev.box = box;
     if (tm.timeout) ev.timeout = true; // 翻面后 autoMissMs 没点，自动记的不认识
+    if (tm.aud) ev.aud = true;         // 听音快闪：只放读音、不出字
     if (this.S.open) { this.S.open.cards++; this.S.open.last = t; }
     return ev;
   }
@@ -701,7 +706,7 @@ class Engine {
   }
 
   /* ---- 快闪 ---- */
-  startFlash() {
+  startFlash(aud) {
     if (this.S.open) this._closeOpen(this.now());
     const set = this.daySet(), active = set.ids.length - set.grad.length;
     if (!set.order.length || active <= 0) return null;
@@ -710,9 +715,10 @@ class Engine {
     const t = this.now(), R = this.S.round + 1;
     this.S.round = R;
     this.S.open = { round: R, mode: 'flash', start: t, last: t, cards: 0 };
+    if (aud) this.S.open.aud = true;
     this._commit({ state: this.S });
     // queue：已出过和正在出的卡（按需往后取）；rq：回炉预约 {第几张: id}；inR：本轮从「遍」里出过的词
-    return { mode: 'flash', round: R, date: set.date, queue: [], src: [], shown: 0, limit: lim, y: 0, n: 0, missed: [],
+    return { mode: 'flash', aud: !!aud, round: R, date: set.date, queue: [], src: [], shown: 0, limit: lim, y: 0, n: 0, missed: [],
       rq: {}, rqn: 0, rqd: new Set(), inR: new Set() };
   }
   flashCurrent(s) {
@@ -1046,7 +1052,7 @@ root.FC = FC;
 /* ===== 页面。所有动态内容都用 textContent / 建节点写入，不拼 HTML 字符串 ===== */
 (function () {
 'use strict';
-const BUILD = '1123-2014';
+const BUILD = '1223-2111';
 const CONFIG = FC.CONFIG;
 const $ = id => document.getElementById(id);
 function el(tag, cls, ...kids) {
@@ -1060,7 +1066,7 @@ const isWx = /MicroMessenger/i.test(ua);
 const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isAndroid = /Android/i.test(ua);
 const standalone = navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
-let store, eng, ui = {}, encBuf = null, cur = 'load', storeDown = false, adjDay = '', up = null;
+let store, eng, ui = {}, encBuf = null, cur = 'load', storeDown = false, adjDay = '', adjBad = false, up = null;
 
 function show(name) {
   cur = name;
@@ -1253,11 +1259,18 @@ async function refreshAdjust() {
     })();
     get.catch(() => {});
     const a = await Promise.race([get, late]);
-    eng.setAdjust(a); await kvSet('adjust', a);
-  } catch (e) {}
+    eng.setAdjust(a); await kvSet('adjust', a); adjBad = false;
+  } catch (e) { adjBad = true; } // 没拉到：先用上次存的，她点「快闪」「学新词」时再拉一次
   clearTimeout(tm);
 }
 const adjStale = () => adjDay !== FC.localDate(Date.now());
+/* 今天的词包或词组里有这份词表没有的编号＝网慢时退回了旧词表：不让刷，免得拿编号当单词考、把没见过的词记成学过 */
+function wordsOld() {
+  const d = FC.localDate(Date.now()), p = eng.S.packs[d], s = eng.S.set;
+  if (![].concat(p ? p.ids : [], s && s.date === d ? s.ids : []).some(id => !eng.byId.has(id))) return false;
+  modal([el('p', 'p', '词表还没更新好。等网络好一点，把闪卡关掉重新打开。进度都还在。')], [['好', closeModal]]);
+  return true;
+}
 
 /* ---- 首页 ---- */
 function home() {
@@ -1276,41 +1289,61 @@ function home() {
   const un = eng.unsent();
   $('h-unsent').textContent = un > 0 ? '还有 ' + un + ' 条没交' : '记录都交过了';
   if (up) upLine(); // 开了自动上传：这一行改报上传状态（交记录照旧能用）
-  $('h-flash').disabled = $('h-learn').disabled = !!blocked();
+  $('h-flash').disabled = $('h-learn').disabled = $('h-listen').disabled = !!blocked();
   $('h-ver').textContent = '版本 ' + BUILD + ' · 词表 ' + (eng.wordsVersion || '-') + ' · 调整 ' + (eng.adj.version || '-');
   $('h-ios').hidden = !(isIOS && !standalone);
   $('h-and').hidden = !(isAndroid && !standalone && !ui.aHint);
   show('home');
 }
 $('h-and-x').onclick = () => { ui.aHint = true; kvSet('ui', ui); home(); };
-$('h-flash').onclick = startFlash;
+$('h-flash').onclick = () => startFlash(false);
+$('h-listen').onclick = () => startFlash(true);
 $('h-learn').onclick = startLearn;
 
 /* ---- 快闪 / 小测 共用的卡面 ---- */
-const F = { next: null, answer: null, done: null, exit: null, label: null, autoMiss: true,
+const F = { next: null, answer: null, done: null, exit: null, label: null, autoMiss: true, audio: false, w: null, total: 0,
   t0: 0, tFlip: 0, flipped: false, early: false, flipMs: 0, timer: 0, toN: 0, hidAt: 0 };
 const fWord = $('f-word'), fBack = $('f-back'), fBar = $('f-bar'), fAns = $('f-ans');
 const readingOf = w => (w.r && w.r !== w.w ? w.r : (w.orig || w.r || ''));
+
+/* ---- 听音快闪：用手机自带的日语朗读（不联网、不放录音文件）。读的是读音（假名），多个读音只读第一个 ---- */
+const TTS = { ok: typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined' };
+function jaVoice() { try { return (speechSynthesis.getVoices() || []).find(v => /^ja([-_]|$)/i.test(v.lang || '')) || null; } catch (e) { return null; } }
+const sayText = w => (String(w.r || w.w || '').split(/[／/・,，、]/)[0].replace(/[～~〜（）()［］\[\]【】]/g, '').trim() || w.w || '');
+function say(text) {
+  if (!TTS.ok || !text) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ja-JP'; u.rate = CONFIG.ttsRate;
+    const v = jaVoice(); if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function hush() { if (TTS.ok) try { speechSynthesis.cancel(); } catch (e) {} }
 function fShow() {
   const id = F.next();
   if (!id) return F.done();
   const w = eng.byId.get(id) || { w: id };
-  F.flipped = false;
+  F.flipped = false; F.w = w;
   const len = Array.from(w.w).length;
-  fWord.className = 'word' + (len <= 4 ? '' : len <= 6 ? ' l2' : len <= 9 ? ' l3' : ' l4');
-  fWord.textContent = w.w;
+  fWord.className = 'word' + (F.audio || len <= 4 ? '' : len <= 6 ? ' l2' : len <= 9 ? ' l3' : ' l4');
+  fWord.textContent = F.audio ? '听' : w.w; // 听音：正面不出字，只放读音
   fBack.classList.remove('on');
-  $('f-rd').textContent = readingOf(w) + (w.acc ? ' ' + w.acc : '');
+  $('f-rd').textContent = (F.audio ? w.w + '　' : '') + readingOf(w) + (w.acc ? ' ' + w.acc : '');
+  $('f-say').hidden = !F.audio;
   $('f-ps').textContent = w.pos || '';
   $('f-m1').textContent = w.m1 || w.m || '';
   $('f-hint').textContent = eng.isLeech(id) ? (w.hint || (w.rel && w.rel[0]) || '') : ''; // 顽固词：翻面多一行记忆提示
   $('f-pos').textContent = F.label();
   fAns.classList.add('off');
   fBar.className = ''; void fBar.offsetWidth;
-  fBar.style.animationDuration = CONFIG.flipMs + 'ms'; fBar.style.animationDelay = '0ms'; fBar.className = 'run';
+  F.total = F.audio ? CONFIG.flipMsAudio : CONFIG.flipMs;
+  fBar.style.animationDuration = F.total + 'ms'; fBar.style.animationDelay = '0ms'; fBar.className = 'run';
   clearTimeout(F.timer);
   F.hidAt = 0; F.t0 = performance.now();
-  F.timer = setTimeout(() => fFlip(false), CONFIG.flipMs);
+  if (F.audio) say(sayText(w));
+  F.timer = setTimeout(() => fFlip(false), F.total);
 }
 function fFlip(early) {
   if (F.flipped || cur !== 'flash') return;
@@ -1340,11 +1373,12 @@ document.addEventListener('visibilitychange', () => {
   const t = performance.now();
   if (cur === 'learn') { if (document.hidden) lHid = t; else if (lHid) { lT0 += t - lHid; lHid = 0; } return; }
   if (cur !== 'flash') return;
-  if (document.hidden) { clearTimeout(F.timer); F.hidAt = t; return; }
+  if (document.hidden) { clearTimeout(F.timer); hush(); F.hidAt = t; return; }
   if (!F.hidAt) return;
   const gap = t - F.hidAt; F.hidAt = 0;
   F.t0 += gap; if (F.flipped) F.tFlip += gap;
-  const total = F.flipped ? CONFIG.autoMissMs : CONFIG.flipMs, spent = t - (F.flipped ? F.tFlip : F.t0);
+  if (F.audio && !F.flipped) { F.t0 = t; say(sayText(F.w)); } // 听音没翻面时被打断：回来重放、重新计时
+  const total = F.flipped ? CONFIG.autoMissMs : (F.total || CONFIG.flipMs), spent = t - (F.flipped ? F.tFlip : F.t0);
   if (F.flipped && !F.autoMiss) return;
   fBar.className = ''; void fBar.offsetWidth;
   fBar.style.animationDuration = total + 'ms'; fBar.style.animationDelay = -Math.round(spent) + 'ms';
@@ -1359,22 +1393,28 @@ function fAnswer(res) {
   fShow();
 }
 $('f-card').onclick = () => fFlip(true);
+$('f-say').onclick = () => { if (F.audio && F.w) say(sayText(F.w)); }; // 再听一遍，不翻面、不停表
 $('f-n').onclick = () => fAnswer('n');
 $('f-y').onclick = () => fAnswer('y');
-$('f-exit').onclick = () => { clearTimeout(F.timer); F.exit(); };
+$('f-exit').onclick = () => { clearTimeout(F.timer); hush(); F.exit(); };
 
 let fs = null;
-function startFlash() {
+function startFlash(aud, again) {
+  aud = aud === true; again = again === true;
   if (blocked()) return storeDown ? storeDownBanner() : writeFailBanner();
-  if (adjStale()) return refreshAdjust().then(startFlash);
-  fs = eng.startFlash();
+  if (adjStale() || (adjBad && !again)) return refreshAdjust().then(() => { home(); startFlash(aud, true); }); // 先回首页，弹窗关掉后不会停在加载页
+  if (wordsOld()) return;
+  if (aud && !TTS.ok) return modal([el('p', 'p', '这个浏览器不能朗读日语，听音快闪用不了。请用普通的快闪复习。')], [['好', closeModal]]);
+  if (aud && (speechSynthesis.getVoices() || []).length && !jaVoice())
+    return modal([el('p', 'p', '这台手机还没有日语朗读的声音。到手机「设置」里的朗读（语音）选项加一个日语声音，再回来点听音快闪。')], [['好', closeModal]]);
+  fs = eng.startFlash(aud);
   if (!fs) return modal([el('p', 'p', '现在没有可以刷的词。先去「学新词」，或告诉老师。')], [['好', closeModal]]);
   F.next = () => eng.flashCurrent(fs);
-  F.answer = (res, tm) => eng.flashAnswer(fs, res, tm);
-  F.autoMiss = true;
-  F.label = () => '第 ' + (fs.shown + 1) + ' / ' + fs.limit + ' 张';
+  F.answer = (res, tm) => eng.flashAnswer(fs, res, aud ? Object.assign({}, tm, { aud: true }) : tm);
+  F.autoMiss = true; F.audio = aud;
+  F.label = () => (aud ? '听音 · ' : '') + '第 ' + (fs.shown + 1) + ' / ' + fs.limit + ' 张';
   F.toN = 0;
-  F.done = F.exit = () => { eng.endRound(); autoUp(); if (fs.shown) result(); else home(); };
+  F.done = F.exit = () => { hush(); eng.endRound(); autoUp(); if (fs.shown) result(); else home(); };
   show('flash'); fShow();
 }
 function result() {
@@ -1388,7 +1428,7 @@ function result() {
   }));
   show('result');
 }
-$('r-again').onclick = startFlash;
+$('r-again').onclick = () => startFlash(!!(fs && fs.aud));
 $('r-home').onclick = home;
 
 /* ---- 详卡 ---- */
@@ -1396,7 +1436,8 @@ function detail(w) {
   const out = [el('div', 'd-word', w.w),
     el('div', 'd-read', readingOf(w), w.acc ? el('small', '', w.acc) : null),
     el('div', 'chips', w.pos ? el('span', 'chip', w.pos) : null,
-      w.freq > 0 ? el('span', 'chip hot', '真题考过 ' + w.freq + ' 套') : null),
+      w.ej > 0 ? el('span', 'chip hot', 'EJU 真题 ' + w.ej + ' 回') : null,
+      w.freq > 0 ? el('span', 'chip', 'N2 真题 ' + w.freq + ' 套') : null),
     el('div', 'd-m', w.m || w.m1 || '')];
   if (w.hint) out.push(el('div', 'd-hint', w.hint));
   if (w.ex && w.ex.length) out.push(el('div', 'd-sec', w.ex.map(x => [el('div', 'd-ex', x[0]), el('div', 'd-zh', x[1] || '')])));
@@ -1406,9 +1447,10 @@ function detail(w) {
 
 /* ---- 学新词 ---- */
 let ls = null, lT0 = 0;
-function startLearn() {
+function startLearn(again) {
   if (blocked()) return storeDown ? storeDownBanner() : writeFailBanner();
-  if (adjStale()) return refreshAdjust().then(startLearn);
+  if (adjStale() || (adjBad && again !== true)) return refreshAdjust().then(() => { home(); startLearn(true); });
+  if (wordsOld()) return;
   const r = eng.startLearn();
   if (r.status === 'ok') { ls = r; return lRender(); }
   learnDone(r.status, r.pack);
@@ -1426,7 +1468,7 @@ function lRender() {
     const p = ls.pack;
     F.next = () => (p.phase === 'quiz' && p.quiz.length ? p.quiz[0] : null);
     F.answer = (res, tm) => eng.quizAnswer(ls, res, tm);
-    F.autoMiss = CONFIG.autoMissQuiz;
+    F.autoMiss = CONFIG.autoMissQuiz; F.audio = false;
     F.label = () => '小测 ' + (p.qn - p.quiz.length + 1) + ' / ' + p.qn;
     F.done = () => quizSum(p);
     F.exit = () => { endLearn(); home(); };
@@ -1458,7 +1500,7 @@ $('l-next').onclick = () => {
   if (cur === 'learn') lRender();
 };
 $('l-exit').onclick = () => { endLearn(); home(); };
-$('ld-flash').onclick = startFlash;
+$('ld-flash').onclick = () => startFlash(false);
 $('ld-home').onclick = home;
 
 /* ---- 弹层：nodes 是节点数组，btns 是 [文字, 回调, 是否次要] ---- */
